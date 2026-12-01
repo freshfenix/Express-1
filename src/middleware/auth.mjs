@@ -1,15 +1,17 @@
+import { sendText } from '../utils/sendText.mjs'
+
 export const authentication = (req, res, next) => {
   const apiKey = req.get('x-api-key')
   const authorization = req.get('authorization')
 
   if (apiKey && apiKey !== 'test-api-key') {
-    return res.status(401).send('Unauthorized')
+    return sendText(res, 401, 'Unauthorized')
   }
 
   if (authorization) {
     const match = authorization.match(/^Bearer\s+(.+)$/i)
     if (!match || !match[1].trim()) {
-      return res.status(401).send('Unauthorized')
+      return sendText(res, 401, 'Unauthorized')
     }
   }
 

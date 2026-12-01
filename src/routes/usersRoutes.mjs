@@ -3,14 +3,22 @@ import {
   getUsers, createUser, getUser, updateUser, deleteUser
 } from '../controllers/usersController.mjs'
 import { authentication } from '../middleware/auth.mjs'
-import { validateName } from '../middleware/validation.mjs'
+import { validateField } from '../middleware/validation.mjs'
+import { resourceExists } from '../middleware/resourceExists.mjs'
+import { users } from '../models/users.mjs'
 
 const router = Router()
 
 router.get('/', authentication, getUsers)
-router.post('/', authentication, validateName, createUser)
+router.post('/', authentication, validateField('name'), createUser)
 router.get('/:userId', authentication, getUser)
-router.put('/:userId', authentication, updateUser)
+router.put(
+  '/:userId',
+  authentication,
+  resourceExists(users, 'userId'),
+  validateField('name'),
+  updateUser
+)
 router.delete('/:userId', authentication, deleteUser)
 
 export default router

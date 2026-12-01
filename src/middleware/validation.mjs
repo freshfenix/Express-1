@@ -1,10 +1,11 @@
-const isNonEmptyString = (value) =>
-  typeof value === 'string' && value.trim().length > 0
+import { sendText } from '../utils/sendText.mjs'
 
-export const validateName = (req, res, next) => {
-  if (!isNonEmptyString(req.body?.name)) {
-    return res.status(400).send('Bad Request')
+export const validateField = (field) => (req, res, next) => {
+  const value = req.body?.[field]
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    return sendText(res, 400, 'Bad Request')
   }
-  req.validatedName = req.body.name.trim()
+  req.validatedFields ??= {}
+  req.validatedFields[field] = value.trim()
   next()
 }

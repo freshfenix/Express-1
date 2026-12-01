@@ -3,14 +3,22 @@ import {
   getArticles, createArticle, getArticle, updateArticle, deleteArticle
 } from '../controllers/articlesController.mjs'
 import { articlesAccess } from '../middleware/articlesAccess.mjs'
-import { validateTitle } from '../middleware/titleValidation.mjs'
+import { validateField } from '../middleware/validation.mjs'
+import { resourceExists } from '../middleware/resourceExists.mjs'
+import { articles } from '../models/articles.mjs'
 
 const router = Router()
 
 router.get('/', articlesAccess, getArticles)
-router.post('/', articlesAccess, validateTitle, createArticle)
+router.post('/', articlesAccess, validateField('title'), createArticle)
 router.get('/:articleId', articlesAccess, getArticle)
-router.put('/:articleId', articlesAccess, updateArticle)
+router.put(
+  '/:articleId',
+  articlesAccess,
+  resourceExists(articles, 'articleId'),
+  validateField('title'),
+  updateArticle
+)
 router.delete('/:articleId', articlesAccess, deleteArticle)
 
 export default router

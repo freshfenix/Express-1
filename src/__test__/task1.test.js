@@ -1,4 +1,5 @@
 import { app, server } from '../server.mjs'
+import { requestLogger } from '../middleware/logger.mjs'
 import { describe, test, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest'
 import request from 'supertest'
 
@@ -76,6 +77,9 @@ describe('Express REST API', () => {
 
       expect(response.status).toBe(201)
       expect(response.body).toHaveProperty('id')
+      expect(response.body.id).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+      )
       expect(response.body).toHaveProperty('name', testName)
       // Перевіряємо через GET /users/:id
       const getResp = await request(app).get(`/users/${response.body.id}`)
@@ -107,6 +111,13 @@ describe('Express REST API', () => {
 
     test('GET /users/:userId повинен повертати статус 404 для неіснуючого користувача', async () => {
       const response = await request(app).get(`/users/${NON_EXISTENT_ID}`)
+
+      expect(response.status).toBe(404)
+      expect(response.text).toMatch(/Not Found/i)
+    })
+
+    test('PUT /users/:userId повертає 404 для неіснуючого користувача до валідації даних', async () => {
+      const response = await request(app).put(`/users/${NON_EXISTENT_ID}`).send({})
 
       expect(response.status).toBe(404)
       expect(response.text).toMatch(/Not Found/i)
@@ -190,6 +201,9 @@ describe('Express REST API', () => {
 
       expect(response.status).toBe(201)
       expect(response.body).toHaveProperty('id')
+      expect(response.body.id).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+      )
       expect(response.body).toHaveProperty('title', testTitle)
       // Перевіряємо через GET /articles/:id
       const getResp = await request(app).get(`/articles/${response.body.id}`)
@@ -221,6 +235,13 @@ describe('Express REST API', () => {
 
     test('GET /articles/:articleId повинен повертати статус 404 для неіснуючої статті', async () => {
       const response = await request(app).get(`/articles/${NON_EXISTENT_ID}`)
+
+      expect(response.status).toBe(404)
+      expect(response.text).toMatch(/Not Found/i)
+    })
+
+    test('PUT /articles/:articleId повертає 404 для неіснуючої статті до валідації даних', async () => {
+      const response = await request(app).put(`/articles/${NON_EXISTENT_ID}`).send({})
 
       expect(response.status).toBe(404)
       expect(response.text).toMatch(/Not Found/i)
@@ -284,6 +305,137 @@ describe('Express REST API', () => {
     })
   })
 
+  describe('Template rendering', () => {
+    test('GET /users renders the Pug users list for HTML clients', async () => {
+      const response = await request(app).get('/users').set('Accept', 'text/html')
+
+      expect(response.status).toBe(200)
+      expect(response.type).toBe('text/html')
+      expect(response.text).toContain(testUserName)
+      expect(response.text).toContain(`/users/${testUserId}`)
+    })
+
+    test('GET /users/:userId renders the Pug user detail page', async () => {
+      const currentUser = await request(app).get(`/users/${testUserId}`)
+      const response = await request(app)
+        .get(`/users/${testUserId}`)
+        .set('Accept', 'text/html')
+
+      expect(response.status).toBe(200)
+      expect(response.type).toBe('text/html')
+      expect(response.text).toContain(currentUser.body.name)
+      expect(response.text).toContain(testUserId)
+    })
+
+    test('GET /articles renders the EJS articles list for HTML clients', async () => {
+      const response = await request(app).get('/articles').set('Accept', 'text/html')
+
+      expect(response.status).toBe(200)
+      expect(response.type).toBe('text/html')
+      expect(response.text).toContain(testArticleTitle)
+      expect(response.text).toContain(`/articles/${testArticleId}`)
+    })
+
+    test('GET /articles/:articleId renders the EJS article detail page', async () => {
+      const currentArticle = await request(app).get(`/articles/${testArticleId}`)
+      const response = await request(app)
+        .get(`/articles/${testArticleId}`)
+        .set('Accept', 'text/html')
+
+      expect(response.status).toBe(200)
+      expect(response.type).toBe('text/html')
+      expect(response.text).toContain(currentArticle.body.title)
+      expect(response.text).toContain(testArticleId)
+    })
+
+    test('Pug and EJS escape resource text in HTML responses', async () => {
+      const payload = '<script>alert(1)</script>'
+      const user = await request(app).post('/users').send({ name: payload })
+      const article = await request(app).post('/articles').send({ title: payload })
+      const usersPage = await request(app).get('/users').set('Accept', 'text/html')
+      const articlesPage = await request(app).get('/articles').set('Accept', 'text/html')
+
+      expect(usersPage.text).not.toContain(payload)
+      expect(usersPage.text).toContain('&lt;script&gt;')
+      expect(articlesPage.text).not.toContain(payload)
+      expect(articlesPage.text).toContain('&lt;script&gt;')
+
+      await request(app).delete(`/users/${user.body.id}`)
+      await request(app).delete(`/articles/${article.body.id}`)
+    })
+
+    test('Stylesheet is served as a CSS asset', async () => {
+      const response = await request(app).get('/styles/site.css')
+
+      expect(response.status).toBe(200)
+      expect(response.type).toBe('text/css')
+      expect(response.headers['cache-control']).toBe('public, max-age=3600')
+      expect(response.headers.etag).toBeTruthy()
+      expect(response.headers['last-modified']).toBeTruthy()
+      expect(response.headers['x-content-type-options']).toBe('nosniff')
+      expect(response.text).toContain('.resource-card')
+
+      const cachedResponse = await request(app)
+        .get('/styles/site.css')
+        .set('If-None-Match', response.headers.etag)
+      expect(cachedResponse.status).toBe(304)
+    })
+
+    test('Static content is compressed for clients that support gzip', async () => {
+      const response = await request(app)
+        .get('/styles/site.css')
+        .set('Accept-Encoding', 'gzip')
+
+      expect(response.status).toBe(200)
+      expect(response.headers['content-encoding']).toBe('gzip')
+    })
+  })
+
+  describe('HTTP request handling', () => {
+    test('Dynamic API responses are not cached', async () => {
+      const response = await request(app).get('/users').set('Accept', 'application/json')
+
+      expect(response.status).toBe(200)
+      expect(response.type).toBe('application/json')
+      expect(response.headers['cache-control']).toBe('no-store')
+    })
+
+    test('Malformed JSON returns a text/plain 400 response', async () => {
+      const response = await request(app)
+        .post('/users')
+        .set('Content-Type', 'application/json')
+        .send('{"name":')
+
+      expect(response.status).toBe(400)
+      expect(response.type).toBe('text/plain')
+      expect(response.text).toBe('Bad Request')
+    })
+
+    test('Request logger records method, path, status, and duration', async () => {
+      const logSpy = vi.spyOn(console, 'log')
+      logSpy.mockClear()
+      let finishResponse
+      const next = vi.fn()
+
+      requestLogger(
+        { method: 'GET', path: '/users' },
+        {
+          statusCode: 200,
+          on: (event, callback) => {
+            if (event === 'finish') finishResponse = callback
+          }
+        },
+        next
+      )
+      finishResponse()
+
+      expect(next).toHaveBeenCalledOnce()
+      expect(logSpy).toHaveBeenCalledWith(
+        expect.stringMatching(/^GET \/users 200 \d+\.\dms$/)
+      )
+    })
+  })
+
   // Тестування обробки помилок
   describe('Error Handling', () => {
     test('Запит до неіснуючого маршруту повинен повертати статус 404', async () => {
@@ -294,16 +446,11 @@ describe('Express REST API', () => {
     })
 
     test('Глобальна обробка помилок повинна повертати статус 500', async () => {
-      // Симулюємо непередбачувану помилку в додатку, мокуючи Date.now
-      vi.spyOn(Date, 'now').mockImplementationOnce(() => {
-        throw new Error('Test internal error')
-      })
-
-      const response = await request(app).post('/users').send({ name: 'Error User' })
+      const response = await request(app).get('/error-test')
 
       expect(response.status).toBe(500)
       expect(response.text).toMatch(/Internal Server Error/i)
-      
+
       vi.restoreAllMocks()
     })
   })
